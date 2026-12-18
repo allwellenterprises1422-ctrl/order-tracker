@@ -48,7 +48,7 @@ const fb=initializeApp(firebaseConfig),auth=getAuth(fb),db=getFirestore(fb);
 const S=["Shipped","Delivered","Failed","Picked"],LABEL={Shipped:"Shipped",Delivered:"Delivered",Failed:"Delivery failed",Picked:"Picked"};
 const FWD={Shipped:["Delivered","Failed"],Delivered:[],Failed:["Picked"],Picked:[]},UNDO={Delivered:"Shipped",Failed:"Shipped",Picked:"Failed"};
 const COL={Shipped:"#2563eb",Delivered:"#16a34a",Failed:"#dc2626",Picked:"#b45309"};
-let user=null,me=localStorage.who||"",shop=localStorage.shop||"",shops=[],ounsub=null,orders=[],people=[],tab="dash",filter="All",q="",dfilter="",unsubs=[],msg="";
+let user=null,me=localStorage.who||"",prefixes=[],pfx=localStorage.pfx||"",pfilter="All",orders=[],people=[],tab="dash",filter="All",q="",dfilter="",unsubs=[],msg="";
 const $=s=>document.querySelector(s),app=$("#app");
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const dt=d=>d?d.toLocaleString("en-GB",{timeZone:"Africa/Kampala",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):"…";
@@ -56,36 +56,26 @@ const dkey=d=>d.toLocaleDateString("en-CA",{timeZone:"Africa/Kampala"});
 const ts=v=>v?.toDate?v.toDate():(v?new Date(v):new Date());
 const badge=s=>`<span class="badge" style="background:${COL[s]}">${LABEL[s]}</span>`;
 
-function subOrders(){ounsub&&ounsub();ounsub=null;orders=[];if(user&&shop)ounsub=onSnapshot(collection(db,"shops",shop,"orders"),s=>{orders=s.docs.map(d=>{const x=d.data();return{id:d.id,status:x.status,by:x.by,shippedAt:ts(x.shippedAt),statusAt:ts(x.statusAt)}}).sort((a,b)=>b.shippedAt-a.shippedAt);render()},e=>{msg=e.message;render()})}
 onAuthStateChanged(auth,u=>{user=u;unsubs.forEach(f=>f());unsubs=[];
-  if(u){unsubs.push(onSnapshot(collection(db,"shops"),s=>{shops=s.docs.map(d=>({id:d.id,name:d.data().name})).sort((a,b)=>a.name.localeCompare(b.name));render()}));
+  if(u){unsubs.push(onSnapshot(collection(db,"orders"),s=>{orders=s.docs.map(d=>{const x=d.data();return{id:d.id,status:x.status,by:x.by,prefix:x.prefix||"",shippedAt:ts(x.shippedAt),statusAt:ts(x.statusAt)}}).sort((a,b)=>b.shippedAt-a.shippedAt);render()},e=>{msg=e.message;render()}));
+  unsubs.push(onSnapshot(collection(db,"prefixes"),s=>{prefixes=s.docs.map(d=>d.data().name).sort();render()}));
   unsubs.push(onSnapshot(collection(db,"people"),s=>{people=s.docs.map(d=>d.data().name).sort();render()}))}
-  subOrders();render()});
-function shopName(){return(shops.find(x=>x.id==shop)||{}).name||"Shop"}
-function setShop(id){shop=id;localStorage.shop=id;tab="dash";filter="All";q="";dfilter="";msg="";subOrders();render()}
-function pickShop(){
-  app.innerHTML=`<header><b>Choose shop</b><button id="lo">Log out</button></header><main><div class="card">
-  ${shops.map(p=>`<button class="s" style="width:100%;margin-bottom:8px" data-sh="${esc(p.id)}">${esc(p.name)}</button>`).join("")||'<p class="mu">No shops yet. Add the first one below.</p>'}
-  <hr style="border:0;border-top:1px solid var(--bd);margin:12px 0"><input id="ns" placeholder="Add a new shop"><button class="p" id="as">Add and continue</button></div></main>`;
-  $("#lo").onclick=()=>signOut(auth);
-  document.querySelectorAll("[data-sh]").forEach(b=>b.onclick=()=>setShop(b.dataset.sh));
-  $("#as").onclick=async()=>{const n=$("#ns").value.trim();if(!n)return;const id=n.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"shop"+Date.now();await setDoc(doc(db,"shops",id),{name:n});setShop(id)}
-}
+  render()});
 
 function render(){
   if(!user)return app.innerHTML=`<header><b>Order Tracker</b></header><main><div class="card"><h3>Sign in</h3>
   <input id="em" type="email" placeholder="Admin email" autocomplete="username"><input id="pw" type="password" placeholder="Password" autocomplete="current-password">
   <div class="err" id="le">${esc(msg)}</div><button class="p" id="li">Sign in</button></div></main>`,
   $("#li").onclick=async()=>{try{msg="";await signInWithEmailAndPassword(auth,$("#em").value.trim(),$("#pw").value)}catch(e){$("#le").textContent="Wrong email or password."}};
-  if(!shop)return pickShop();
   if(!me)return who();
-  app.innerHTML=`<header><button id="sh">🏬 ${esc(shopName())} ⇄</button><button id="sw">${esc(me)} ⇄</button></header><main>${tab=="dash"?dash():tab=="list"?list():add()}</main>
+  app.innerHTML=`<header><b>Order Tracker</b><button id="sw">${esc(me)} ⇄</button></header><main>${tab=="dash"?dash():tab=="list"?list():add()}</main>
   <nav>${[["dash","Dashboard"],["list","Orders"],["add","Add"]].map(([k,l])=>`<button data-t="${k}" class="${tab==k?"on":""}">${l}</button>`).join("")}</nav>`;
   $("#sw").onclick=()=>{me="";localStorage.who="";render()};
-  $("#sh").onclick=()=>{shop="";localStorage.shop="";subOrders();render()};
   document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{tab=b.dataset.t;msg="";render()});
   if(tab=="list")bindList();if(tab=="add")bindAdd();
   document.querySelectorAll("[data-o]").forEach(r=>r.onclick=()=>openOrder(r.dataset.o));
+  document.querySelectorAll("[data-pf]").forEach(b=>b.onclick=()=>{pfilter=b.dataset.pf;render()});
+  document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>{const[k,v]=b.dataset.go.split(":");xf=k=="x"?v:"";filter=k=="s"?v:(v=="deliveredToday"||v=="week"?"Delivered":v=="stale"?"Shipped":"All");dfilter="";q="";tab="list";render()});
 }
 function who(){
   app.innerHTML=`<header><b>Who is using this?</b><button id="lo">Log out</button></header><main><div class="card">
@@ -95,46 +85,59 @@ function who(){
   document.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{me=b.dataset.p;localStorage.who=me;render()});
   $("#an").onclick=async()=>{const n=$("#nn").value.trim();if(!n)return;await setDoc(doc(db,"people",n.toLowerCase().replace(/\//g,"-")),{name:n});me=n;localStorage.who=n;render()};
 }
+let xf="";
+const XL=()=>({addedToday:"Added today",deliveredToday:"Delivered today",week:"Delivered, last 7 days",stale:"Shipped over "+STALE_DAYS+" days ago"});
+const scoped=()=>orders.filter(o=>pfilter=="All"||o.prefix==pfilter);
+const pchips=()=>prefixes.length?`<div class="chips">${["All",...prefixes].map(p=>`<button class="chip ${pfilter==p?"on":""}" data-pf="${esc(p)}">${p=="All"?"All prefixes":esc(p)}</button>`).join("")}</div>`:"";
+function xpass(o,k){const t=dkey(new Date());
+  return k=="addedToday"?dkey(o.shippedAt)==t:k=="deliveredToday"?o.status=="Delivered"&&dkey(o.statusAt)==t:k=="week"?o.status=="Delivered"&&o.statusAt>Date.now()-7*864e5:k=="stale"?o.status=="Shipped"&&Date.now()-o.shippedAt>STALE_DAYS*864e5:true}
 function dash(){
-  const c=s=>orders.filter(o=>o.status==s).length,today=dkey(new Date());
-  const addedT=orders.filter(o=>dkey(o.shippedAt)==today).length,delT=orders.filter(o=>o.status=="Delivered"&&dkey(o.statusAt)==today).length;
-  const wk=Date.now()-7*864e5,delW=orders.filter(o=>o.status=="Delivered"&&o.statusAt>wk).length;
-  const stale=orders.filter(o=>o.status=="Shipped"&&Date.now()-o.shippedAt>STALE_DAYS*864e5),fail=orders.filter(o=>o.status=="Failed");
+  const O=scoped(),c=s=>O.filter(o=>o.status==s).length;
+  const addedT=O.filter(o=>xpass(o,"addedToday")).length,delT=O.filter(o=>xpass(o,"deliveredToday")).length,delW=O.filter(o=>xpass(o,"week")).length;
+  const stale=O.filter(o=>xpass(o,"stale")),fail=O.filter(o=>o.status=="Failed");
   const rows=a=>a.map(o=>`<div class="row" data-o="${esc(o.id)}"><div><b>${esc(o.id)}</b><div class="mu">${dt(o.statusAt)}</div></div>${badge(o.status)}</div>`).join("")||'<p class="mu">None 🎉</p>';
-  return `<p class="err">${esc(msg)}</p><div class="grid">${S.map(s=>`<div class="stat" style="border-left:4px solid ${COL[s]}"><b>${c(s)}</b><span>${LABEL[s]}</span></div>`).join("")}</div>
-  <div class="grid" style="margin-top:10px"><div class="stat"><b>${addedT}</b><span>Added today</span></div><div class="stat"><b>${delT}</b><span>Delivered today</span></div></div>
-  <div class="stat" style="margin-top:10px"><b>${delW}</b><span>Delivered in last 7 days · Total orders ${orders.length}</span></div>
-  <div class="card" style="margin-top:12px"><b>Failed, waiting to be picked (${fail.length})</b>${rows(fail)}</div>
-  <div class="card"><b>Shipped over ${STALE_DAYS} days ago (${stale.length})</b>${rows(stale)}</div>`;
+  const t=(go,n,l,col)=>`<div class="stat" data-go="${go}" style="cursor:pointer;${col?"border-left:4px solid "+col:""}"><b>${n}</b><span>${l} ›</span></div>`;
+  return `<p class="err">${esc(msg)}</p>${pchips()}<div class="grid">${S.map(s=>t("s:"+s,c(s),LABEL[s],COL[s])).join("")}</div>
+  <div class="grid" style="margin-top:10px">${t("x:addedToday",addedT,"Added today")}${t("x:deliveredToday",delT,"Delivered today")}</div>
+  <div class="grid" style="margin-top:10px">${t("x:week",delW,"Delivered, last 7 days")}${t("s:All",O.length,"All orders")}</div>
+  <div class="card" style="margin-top:12px"><b data-go="s:Failed" style="cursor:pointer">Failed, waiting to be picked (${fail.length}) ›</b>${rows(fail)}</div>
+  <div class="card"><b data-go="x:stale" style="cursor:pointer">Shipped over ${STALE_DAYS} days ago (${stale.length}) ›</b>${rows(stale)}</div>`;
 }
-function filtered(){return orders.filter(o=>(filter=="All"||o.status==filter)&&o.id.toLowerCase().includes(q.toLowerCase())&&(!dfilter||dkey(o.shippedAt)==dfilter))}
-function list(){return `<input id="sq" placeholder="Search order number" value="${esc(q)}"><div class="chips">${["All",...S].map(s=>`<button class="chip ${filter==s?"on":""}" data-f="${s}">${s=="All"?"All":LABEL[s]}</button>`).join("")}</div>
+function filtered(){return scoped().filter(o=>(filter=="All"||o.status==filter)&&o.id.toLowerCase().includes(q.toLowerCase())&&(!dfilter||dkey(o.shippedAt)==dfilter)&&(!xf||xpass(o,xf)))}
+function list(){return `${pchips()}<input id="sq" placeholder="Search order number" value="${esc(q)}">${xf?`<div class="chips"><button class="chip on" id="cx">${XL()[xf]} ✕</button></div>`:""}<div class="chips">${["All",...S].map(s=>`<button class="chip ${filter==s?"on":""}" data-f="${s}">${s=="All"?"All":LABEL[s]}</button>`).join("")}</div>
   <div style="display:flex;gap:8px"><input id="df" type="date" value="${dfilter}" title="Shipped date"><button class="s" id="ex" style="height:46px;margin-top:4px">CSV</button></div>
   <div class="card" id="ol">${olist()}</div>`}
 function olist(){const f=filtered();return f.map(o=>`<div class="row" data-o="${esc(o.id)}"><div><b>${esc(o.id)}</b><div class="mu">Shipped ${dt(o.shippedAt)} · ${esc(o.by||"")}</div></div>${badge(o.status)}</div>`).join("")||'<p class="mu">No orders found.</p>'}
 function bindList(){
   $("#sq").oninput=e=>{q=e.target.value;$("#ol").innerHTML=olist();document.querySelectorAll("#ol [data-o]").forEach(r=>r.onclick=()=>openOrder(r.dataset.o))};
-  document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{filter=b.dataset.f;render()});
+  document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{filter=b.dataset.f;xf="";render()});
+  $("#cx")&&($("#cx").onclick=()=>{xf="";render()});
   $("#df").onchange=e=>{dfilter=e.target.value;render()};
-  $("#ex").onclick=()=>{const r=[["Order","Status","Shipped at (EAT)","Last update (EAT)","By"],...filtered().map(o=>[o.id,LABEL[o.status],dt(o.shippedAt),dt(o.statusAt),o.by||""])];
+  $("#ex").onclick=()=>{const r=[["Order","Prefix","Status","Shipped at (EAT)","Last update (EAT)","By"],...filtered().map(o=>[o.id,o.prefix,LABEL[o.status],dt(o.shippedAt),dt(o.statusAt),o.by||""])];
     const csv=r.map(x=>x.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(",")).join("\n"),a=document.createElement("a");
-    a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="orders-"+shopName().replace(/\W+/g,"-")+"-"+dkey(new Date())+".csv";a.click()};
+    a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="orders-"+dkey(new Date())+".csv";a.click()};
 }
-function add(){return `<div class="card"><b>Add order numbers</b><p class="mu">One or many: separate with new lines, commas or spaces.</p><textarea id="bn" rows="6" placeholder="e.g. 10234"></textarea>
+function add(){return `<div class="card"><b>Prefix</b><div class="chips">${prefixes.map(p=>`<button class="chip ${pfx==p?"on":""}" data-ap="${esc(p)}">${esc(p)}</button>`).join("")||'<span class="mu">No prefixes yet. Add one below.</span>'}</div>
+  <div style="display:flex;gap:8px"><input id="np" placeholder="New prefix, e.g. QA" autocapitalize="characters"><button class="s" id="anp" style="height:46px;margin-top:4px">Add</button></div>
+  <b>Order numbers</b><p class="mu">One or many: separate with new lines, commas or spaces. Saved as PREFIX-number.</p><textarea id="bn" rows="6" placeholder="e.g. 455"></textarea>
   <div id="ar" style="font-size:14px">${msg}</div><button class="p" id="ab">Add as Shipped</button></div>`}
-function bindAdd(){$("#ab").onclick=async()=>{
-  const ids=[...new Set($("#bn").value.split(/[\s,;]+/).map(x=>x.trim().replace(/\//g,"-")).filter(Boolean))];if(!ids.length)return;
-  $("#ab").disabled=true;let ok=0,dup=[],bad=[];
-  for(const id of ids){const ref=doc(db,"shops",shop,"orders",id);try{await runTransaction(db,async tx=>{if((await tx.get(ref)).exists())throw"dup";
-    tx.set(ref,{status:"Shipped",shippedAt:serverTimestamp(),statusAt:serverTimestamp(),by:me});
-    tx.set(doc(collection(ref,"history")),{status:"Shipped",at:serverTimestamp(),by:me})});ok++}catch(e){e==="dup"?dup.push(id):bad.push(id)}}
-  msg=`<span style="color:var(--Delivered)">Added ${ok}.</span>${dup.length?`<br><span class="err">Already exist (skipped): ${esc(dup.join(", "))}</span>`:""}${bad.length?`<br><span class="err">Failed: ${esc(bad.join(", "))}</span>`:""}`;render()}}
-async function setStatus(id,status){const ref=doc(db,"shops",shop,"orders",id),b=writeBatch(db);
+function bindAdd(){
+  document.querySelectorAll("[data-ap]").forEach(b=>b.onclick=()=>{pfx=b.dataset.ap;localStorage.pfx=pfx;document.querySelectorAll("[data-ap]").forEach(x=>x.classList.toggle("on",x==b))});
+  $("#anp").onclick=async()=>{const P=$("#np").value.replace(/[^A-Za-z0-9]/g,"").toUpperCase();if(!P)return;await setDoc(doc(db,"prefixes",P),{name:P});pfx=P;localStorage.pfx=P;msg="";render()};
+  $("#ab").onclick=async()=>{
+    if(!pfx){$("#ar").innerHTML='<span class="err">Choose or add a prefix first.</span>';return}
+    const ids=[...new Set($("#bn").value.split(/[\s,;]+/).map(x=>x.trim().replace(/\//g,"-")).filter(Boolean).map(x=>x.toUpperCase().startsWith(pfx+"-")?x.slice(pfx.length+1):x).filter(Boolean))];if(!ids.length)return;
+    $("#ab").disabled=true;let ok=0,dup=[],bad=[];
+    for(const n of ids){const id=pfx+"-"+n,ref=doc(db,"orders",id);try{await runTransaction(db,async tx=>{if((await tx.get(ref)).exists())throw"dup";
+      tx.set(ref,{status:"Shipped",prefix:pfx,number:n,shippedAt:serverTimestamp(),statusAt:serverTimestamp(),by:me});
+      tx.set(doc(collection(ref,"history")),{status:"Shipped",at:serverTimestamp(),by:me})});ok++}catch(e){e==="dup"?dup.push(id):bad.push(id)}}
+    msg=`<span style="color:var(--Delivered)">Added ${ok}.</span>${dup.length?`<br><span class="err">Already exist (skipped): ${esc(dup.join(", "))}</span>`:""}${bad.length?`<br><span class="err">Failed: ${esc(bad.join(", "))}</span>`:""}`;render()}}
+async function setStatus(id,status){const ref=doc(db,"orders",id),b=writeBatch(db);
   b.update(ref,{status,statusAt:serverTimestamp(),by:me});b.set(doc(collection(ref,"history")),{status,at:serverTimestamp(),by:me});await b.commit()}
 async function openOrder(id){
   const o=orders.find(x=>x.id==id);if(!o)return;const el=document.createElement("div");el.className="sheet";document.body.appendChild(el);el.onclick=e=>{if(e.target==el)el.remove()};
   const draw=async()=>{const cur=orders.find(x=>x.id==id)||o;let h=[];
-    try{h=(await getDocs(query(collection(db,"shops",shop,"orders",id,"history"),orderBy("at")))).docs.map(d=>d.data())}catch(e){}
+    try{h=(await getDocs(query(collection(db,"orders",id,"history"),orderBy("at")))).docs.map(d=>d.data())}catch(e){}
     el.innerHTML=`<div><h3 style="margin:0">${esc(id)} ${badge(cur.status)}</h3><div class="btns">${FWD[cur.status].map(s=>`<button data-s="${s}" style="background:${COL[s]}">Mark ${LABEL[s]}</button>`).join("")}
     ${UNDO[cur.status]?`<button data-s="${UNDO[cur.status]}" style="background:#6b7280">Undo → ${LABEL[UNDO[cur.status]]}</button>`:""}</div>
     <b>History</b>${h.map(x=>`<div class="row"><div>${badge(x.status)}<div class="mu">by ${esc(x.by||"")}</div></div><span class="mu">${dt(ts(x.at))}</span></div>`).join("")}
