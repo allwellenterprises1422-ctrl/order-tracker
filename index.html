@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Order Tracker</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--tx:#111827;--mu:#6b7280;--bd:#e5e7eb;--pr:#0f766e;--Shipped:#2563eb;--Delivered:#16a34a;--Failed:#dc2626;--Picked:#b45309}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1115;--card:#151d23;--tx:#f3f4f6;--mu:#9ca3af;--bd:#26323a}}
+*{box-sizing:border-box}body{margin:0;font:16px system-ui,sans-serif;background:var(--bg);color:var(--tx);padding-bottom:80px}
+header{position:sticky;top:0;background:var(--pr);color:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;z-index:5}
+header b{font-size:18px}header button{background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:8px;padding:6px 10px}
+main{padding:14px;max-width:720px;margin:auto}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:12px}
+input,textarea,select{width:100%;padding:12px;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--tx);font:inherit;margin:4px 0 8px}
+button.p{width:100%;padding:13px;border:0;border-radius:10px;background:var(--pr);color:#fff;font:600 16px inherit}
+button.s{padding:11px 14px;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:10px;font:inherit}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{padding:12px;border-radius:12px;background:var(--card);border:1px solid var(--bd)}.stat b{font-size:26px;display:block}.stat span{color:var(--mu);font-size:13px}
+.badge{display:inline-block;padding:3px 9px;border-radius:20px;color:#fff;font-size:12px;font-weight:600}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px 0;border-bottom:1px solid var(--bd)}.row:last-child{border:0}
+.mu{color:var(--mu);font-size:13px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--bd);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;padding:14px 0;border:0;background:none;color:var(--mu);font:600 14px inherit}nav button.on{color:var(--pr)}
+.chips{display:flex;gap:6px;overflow-x:auto;margin:6px 0}.chip{padding:7px 12px;border-radius:20px;border:1px solid var(--bd);background:var(--card);color:var(--tx);white-space:nowrap;font-size:14px}.chip.on{background:var(--pr);color:#fff;border-color:var(--pr)}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;z-index:9}.sheet>div{background:var(--card);width:100%;max-height:85vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));max-width:720px;margin:auto}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.btns button{flex:1;min-width:120px;padding:13px;border:0;border-radius:10px;color:#fff;font:600 15px inherit}
+.err{color:var(--Failed);font-size:14px}.hide{display:none}
+</style></head><body>
+<div id="app"></div>
+<script type="module">
+/* ====== 1. PASTE YOUR FIREBASE CONFIG HERE ====== */
+const firebaseConfig = {
+  apiKey: "AIzaSyCxvEzk4MDMZcp2PGxGVNGV6vjyfbE4hZU",
+  authDomain: "order-tracking-6112f.firebaseapp.com",
+  projectId: "order-tracking-6112f",
+  appId: "1:167909926153:web:ae525ea73d499a36be1fd8"
+};
+const STALE_DAYS = 3; // shipped orders older than this are flagged on the dashboard
+/* ================================================ */
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,doc,onSnapshot,runTransaction,writeBatch,serverTimestamp,query,orderBy,getDocs,setDoc} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+const fb=initializeApp(firebaseConfig),auth=getAuth(fb),db=getFirestore(fb);
+const S=["Shipped","Delivered","Failed","Picked"],LABEL={Shipped:"Shipped",Delivered:"Delivered",Failed:"Delivery failed",Picked:"Picked"};
+const FWD={Shipped:["Delivered","Failed"],Delivered:[],Failed:["Picked"],Picked:[]},UNDO={Delivered:"Shipped",Failed:"Shipped",Picked:"Failed"};
+const COL={Shipped:"#2563eb",Delivered:"#16a34a",Failed:"#dc2626",Picked:"#b45309"};
+let user=null,me=localStorage.who||"",orders=[],people=[],tab="dash",filter="All",q="",dfilter="",unsubs=[],msg="";
+const $=s=>document.querySelector(s),app=$("#app");
+const esc=s=>String(s).replace(/[&<>\"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+const dt=d=>d?d.toLocaleString("en-GB",{timeZone:"Africa/Kampala",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):"…";
+const dkey=d=>d.toLocaleDateString("en-CA",{timeZone:"Africa/Kampala"});
+const ts=v=>v?.toDate?v.toDate():(v?new Date(v):new Date());
+const badge=s=>`<span class="badge" style="background:${COL[s]}">${LABEL[s]}</span>`;
+
+onAuthStateChanged(auth,u=>{user=u;unsubs.forEach(f=>f());unsubs=[];
+  if(u){unsubs.push(onSnapshot(collection(db,"orders"),s=>{orders=s.docs.map(d=>{const x=d.data();return{id:d.id,status:x.status,by:x.by,shippedAt:ts(x.shippedAt),statusAt:ts(x.statusAt)}}).sort((a,b)=>b.shippedAt-a.shippedAt);render()},e=>{msg=e.message;render()}));
+  unsubs.push(onSnapshot(collection(db,"people"),s=>{people=s.docs.map(d=>d.data().name).sort();render()}))}
+  render()});
+
+function render(){
+  if(!user)return app.innerHTML=`<header><b>Order Tracker</b></header><main><div class="card"><h3>Sign in</h3>
+  <input id="em" type="email" placeholder="Admin email" autocomplete="username"><input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+  <div class="err" id="le">${esc(msg)}</div><button class="p" id="li">Sign in</button></div></main>`,
+  $("#li").onclick=async()=>{try{msg="";await signInWithEmailAndPassword(auth,$("#em").value.trim(),$("#pw").value)}catch(e){$("#le").textContent="Wrong email or password."}};
+  if(!me||(people.length&&!people.includes(me)&&false))return who();
+  app.innerHTML=`<header><b>Order Tracker</b><button id="sw">${esc(me)} ⇄</button></header><main>${tab=="dash"?dash():tab=="list"?list():add()}</main>
+  <nav>${[["dash","Dashboard"],["list","Orders"],["add","Add"]].map(([k,l])=>`<button data-t="${k}" class="${tab==k?"on":""}">${l}</button>`).join("")}</nav>`;
+  $("#sw").onclick=()=>{me="";localStorage.who="";render()};
+  document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{tab=b.dataset.t;msg="";render()});
+  if(tab=="list")bindList();if(tab=="add")bindAdd();
+  document.querySelectorAll("[data-o]").forEach(r=>r.onclick=()=>openOrder(r.dataset.o));
+}
+function who(){
+  app.innerHTML=`<header><b>Who is using this?</b><button id="lo">Log out</button></header><main><div class="card">
+  ${people.map(p=>`<button class="s" style="width:100%;margin-bottom:8px" data-p="${esc(p)}">${esc(p)}</button>`).join("")||'<p class="mu">No names yet. Add yours below.</p>'}
+  <hr style="border:0;border-top:1px solid var(--bd);margin:12px 0"><input id="nn" placeholder="Add a new name"><button class="p" id="an">Add and continue</button></div></main>`;
+  $("#lo").onclick=()=>signOut(auth);
+  document.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{me=b.dataset.p;localStorage.who=me;render()});
+  $("#an").onclick=async()=>{const n=$("#nn").value.trim();if(!n)return;await setDoc(doc(db,"people",n.toLowerCase().replace(/\//g,"-")),{name:n});me=n;localStorage.who=n;render()};
+}
+function dash(){
+  const c=s=>orders.filter(o=>o.status==s).length,today=dkey(new Date());
+  const addedT=orders.filter(o=>dkey(o.shippedAt)==today).length,delT=orders.filter(o=>o.status=="Delivered"&&dkey(o.statusAt)==today).length;
+  const wk=Date.now()-7*864e5,delW=orders.filter(o=>o.status=="Delivered"&&o.statusAt>wk).length;
+  const stale=orders.filter(o=>o.status=="Shipped"&&Date.now()-o.shippedAt>STALE_DAYS*864e5),fail=orders.filter(o=>o.status=="Failed");
+  const rows=a=>a.map(o=>`<div class="row" data-o="${esc(o.id)}"><div><b>${esc(o.id)}</b><div class="mu">${dt(o.statusAt)}</div></div>${badge(o.status)}</div>`).join("")||'<p class="mu">None 🎉</p>';
+  return `<p class="err">${esc(msg)}</p><div class="grid">${S.map(s=>`<div class="stat" style="border-left:4px solid ${COL[s]}"><b>${c(s)}</b><span>${LABEL[s]}</span></div>`).join("")}</div>
+  <div class="grid" style="margin-top:10px"><div class="stat"><b>${addedT}</b><span>Added today</span></div><div class="stat"><b>${delT}</b><span>Delivered today</span></div></div>
+  <div class="stat" style="margin-top:10px"><b>${delW}</b><span>Delivered in last 7 days · Total orders ${orders.length}</span></div>
+  <div class="card" style="margin-top:12px"><b>Failed, waiting to be picked (${fail.length})</b>${rows(fail)}</div>
+  <div class="card"><b>Shipped over ${STALE_DAYS} days ago (${stale.length})</b>${rows(stale)}</div>`;
+}
+function filtered(){return orders.filter(o=>(filter=="All"||o.status==filter)&&o.id.toLowerCase().includes(q.toLowerCase())&&(!dfilter||dkey(o.shippedAt)==dfilter))}
+function list(){return `<input id="sq" placeholder="Search order number" value="${esc(q)}"><div class="chips">${["All",...S].map(s=>`<button class="chip ${filter==s?"on":""}" data-f="${s}">${s=="All"?"All":LABEL[s]}</button>`).join("")}</div>
+  <div style="display:flex;gap:8px"><input id="df" type="date" value="${dfilter}" title="Shipped date"><button class="s" id="ex" style="height:46px;margin-top:4px">CSV</button></div>
+  <div class="card" id="ol">${olist()}</div>`}
+function olist(){const f=filtered();return f.map(o=>`<div class="row" data-o="${esc(o.id)}"><div><b>${esc(o.id)}</b><div class="mu">Shipped ${dt(o.shippedAt)} · ${esc(o.by||"")}</div></div>${badge(o.status)}</div>`).join("")||'<p class="mu">No orders found.</p>'}
+function bindList(){
+  $("#sq").oninput=e=>{q=e.target.value;$("#ol").innerHTML=olist();document.querySelectorAll("#ol [data-o]").forEach(r=>r.onclick=()=>openOrder(r.dataset.o))};
+  document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{filter=b.dataset.f;render()});
+  $("#df").onchange=e=>{dfilter=e.target.value;render()};
+  $("#ex").onclick=()=>{const r=[["Order","Status","Shipped at (EAT)","Last update (EAT)","By"],...filtered().map(o=>[o.id,LABEL[o.status],dt(o.shippedAt),dt(o.statusAt),o.by||""])];
+    const csv=r.map(x=>x.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(",")).join("\n"),a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="orders-"+dkey(new Date())+".csv";a.click()};
+}
+function add(){return `<div class="card"><b>Add order numbers</b><p class="mu">One or many: separate with new lines, commas or spaces.</p><textarea id="bn" rows="6" placeholder="e.g. 10234"></textarea>
+  <div id="ar" style="font-size:14px">${msg}</div><button class="p" id="ab">Add as Shipped</button></div>`}
+function bindAdd(){$("#ab").onclick=async()=>{
+  const ids=[...new Set($("#bn").value.split(/[\s,;]+/).map(x=>x.trim().replace(/\//g,"-")).filter(Boolean))];if(!ids.length)return;
+  $("#ab").disabled=true;let ok=0,dup=[],bad=[];
+  for(const id of ids){const ref=doc(db,"orders",id);try{await runTransaction(db,async tx=>{if((await tx.get(ref)).exists())throw"dup";
+    tx.set(ref,{status:"Shipped",shippedAt:serverTimestamp(),statusAt:serverTimestamp(),by:me});
+    tx.set(doc(collection(ref,"history")),{status:"Shipped",at:serverTimestamp(),by:me})});ok++}catch(e){e==="dup"?dup.push(id):bad.push(id)}}
+  msg=`<span style="color:var(--Delivered)">Added ${ok}.</span>${dup.length?`<br><span class="err">Already exist (skipped): ${esc(dup.join(", "))}</span>`:""}${bad.length?`<br><span class="err">Failed: ${esc(bad.join(", "))}</span>`:""}`;render()}}
+async function setStatus(id,status){const ref=doc(db,"orders",id),b=writeBatch(db);
+  b.update(ref,{status,statusAt:serverTimestamp(),by:me});b.set(doc(collection(ref,"history")),{status,at:serverTimestamp(),by:me});await b.commit()}
+async function openOrder(id){
+  const o=orders.find(x=>x.id==id);if(!o)return;const el=document.createElement("div");el.className="sheet";document.body.appendChild(el);el.onclick=e=>{if(e.target==el)el.remove()};
+  const draw=async()=>{const cur=orders.find(x=>x.id==id)||o;let h=[];
+    try{h=(await getDocs(query(collection(db,"orders",id,"history"),orderBy("at")))).docs.map(d=>d.data())}catch(e){}
+    el.innerHTML=`<div><h3 style="margin:0">${esc(id)} ${badge(cur.status)}</h3><div class="btns">${FWD[cur.status].map(s=>`<button data-s="${s}" style="background:${COL[s]}">Mark ${LABEL[s]}</button>`).join("")}
+    ${UNDO[cur.status]?`<button data-s="${UNDO[cur.status]}" style="background:#6b7280">Undo → ${LABEL[UNDO[cur.status]]}</button>`:""}</div>
+    <b>History</b>${h.map(x=>`<div class="row"><div>${badge(x.status)}<div class="mu">by ${esc(x.by||"")}</div></div><span class="mu">${dt(ts(x.at))}</span></div>`).join("")}
+    <button class="s" style="width:100%;margin-top:12px" id="cl">Close</button></div>`;
+    el.querySelector("#cl").onclick=()=>el.remove();
+    el.querySelectorAll("[data-s]").forEach(b=>b.onclick=async()=>{b.disabled=true;await setStatus(id,b.dataset.s);setTimeout(draw,400)})};
+  draw();
+}
+if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js");
+render();
+</script></body></html>
